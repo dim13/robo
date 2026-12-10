@@ -162,24 +162,31 @@ These requirements come from the update path; see
 
 * **Format.** An S-record file (`h8300-elf-objcopy -O srec`) with valid checksums and no NUL
   bytes, named `main.mot`.
-* **Placement.** Everything from 0x4000 on. Records below 0x4000 are presumably ignored.
+* **Placement.** Everything from 0x4000 on; the loader drops records below 0x4000.
+* **Record order.** Records must be in ascending address order. The loader programs 128-byte
+  pages and only moves forward. `objcopy` output is already sorted.
+* **Section starts.** After a gap, no section may start on the last byte of a 128-byte page
+  (an address ending in 0x7F or 0xFF): the loader loses that byte. Hex digits must be upper
+  case, which `objcopy` already produces.
 * **Entry table at 0x4000.** Eleven 32-bit pointers in this order:
   * `main`;
   * the X timer, Y timer and USB handlers;
   * the key (IRQ2) and tick handlers;
   * the four SCI0 handlers (ERI, RXI, TXI, TEI);
   * `boot_wait_key`.
-* **Entry stubs.** The loader presumably calls the handlers like Renesas C functions: ER2–ER6
-  must survive. GCC also clobbers ER2/ER3, so each handler needs a stub that saves them.
-* **Startup.** Entry 0 is called with a stack already set up. The application's own reset
-  uses 0xFFEFB0, and the loader presumably does the same. `main` then does what the original
-  does:
+* **Entry table checks.** Entries 0–2 must not be 0xFFFFFFFF, or the loader stays in update
+  mode.
+* **Entry stubs.** The loader's wrappers save only ER0, ER1 and ER6, then call the handler with
+  `jsr`. A handler must return with `rts` and preserve ER2–ER5. GCC also clobbers ER2/ER3, so
+  each handler needs a stub that saves them.
+* **Startup.** The loader calls entry 0 with SP just below 0xFFEFB0 and interrupts masked.
+  If `main` returns, the loader enters update mode. `main` then does what the original does:
   1. programs the bus and port registers;
   2. copies the `.data` image to 0xFFC230 and clears 0xFFB048–0xFFC230;
   3. runs `fw_main`.
 
-  RAM above the stack (0xFFEFB0–0xFFEFBF) must stay untouched: the original keeps its entry
-  return address there, and the loader may use it too.
+  The original stores its return address in 0xFFEFBA, above the stack. That is harmless to
+  keep.
 * **Real interrupts.**
   * The board needs a `Hal` that does volatile accesses at the original addresses.
   * Handlers must preempt the main loop. In the simulator they only run inside `idle()`, which
@@ -197,10 +204,8 @@ These requirements come from the update path; see
    1. connect power while holding the standby key for more than 5 s (the LED blinks);
    2. run the updater again with the original `main.mot`.
 
-**Before the first experiment:**
-* Read the loader with `go run ./cmd/memdump -o boot.bin` and disassemble it, to confirm the
-  skipped range, the wrapper registers and the recovery path.
-* Keep a copy of `cc100ver230.mot`.
+The loader has been read and checked: it never erases its own blocks, and the key-held
+recovery path does not depend on the application. Keep a copy of `cc100ver230.mot`.
 
 ## Limits
 
