@@ -79,6 +79,7 @@ Interpretation:
 * In 2.30 the boot area was linked together with the application, so the wrappers use direct
   calls and the table is vestigial.
 * Entry 10 (`boot_wait_key`) is the only entry point reachable *only* through this table.
+  The loader calls it when the key is pressed while the loader is in update mode (`update.md`).
 
 ## 3. Startup
 

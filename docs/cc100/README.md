@@ -23,6 +23,11 @@ The CPU is a Renesas H8S running in advanced mode (24-bit addresses), with 256 K
 | `ghidra/H8S` | Ghidra processor module for H8S (see below). |
 | `ghidra/scripts` | Headless scripts: `Setup` (memory map, vectors), `Names` (apply symbols), `Dump` (decompile all), `Funcs`, `Stats`, `Dis`. |
 | `ghidra/build.sh` | Regenerates `decompiled.c` and `functions.txt`. |
+| `ghidra/build_boot.sh` | Regenerates `boot/decompiled.c` and `boot/functions.txt`. |
+| `ghidra/project.sh` | Re-imports the firmware and the boot loader, analysed and named, into the Ghidra project `../CC100.gpr`. |
+| `boot/boot.bin` | The boot loader V1.00 (flash 0x0000–0x3FFF), read off a CC100 with `cmd/memdump`. |
+| `boot/symbols.txt`, `boot/decompiled.c`, `boot/functions.txt` | The same three files for the loader. |
+| `boot/src/loader.c` | Hand-cleaned C of the loader: reset, wrappers, update protocol, S-records, flash programming. |
 | `assets/` | ROM data cut into files (demo GP-GL job, stroke font, line types, USB descriptors, ...) by `assets/extract.py`. `assets/render_font.py` renders the stroke font to `assets/font/*.svg`. |
 
 Readable sources by area:
@@ -54,8 +59,9 @@ Graphtec's Windows updater writes `cc100ver230.mot` over USB. The file has the S
 * **Recovery.** Holding the standby key for more than 5 s while connecting power starts the
   loader without the application.
 
-Details, including the protocol and the open questions, are in
-[`notes/update.md`](notes/update.md). `cmd/memdump` reads the loader off a running plotter.
+Details are in [`notes/update.md`](notes/update.md). The loader itself is in `boot/`: it was
+read off a running plotter with `cmd/memdump`. Its USB driver, SCI0 driver and runtime library are
+the same code as the application's.
 
 ## Ghidra processor module
 
@@ -83,13 +89,20 @@ To rebuild:
 ```
 ln -s "$PWD/ghidra/H8S" ~/Library/ghidra/ghidra_<version>_PUBLIC/Extensions/H8S
 ghidra/build.sh            # GHIDRA=/path/to/ghidra if not Homebrew
+ghidra/build_boot.sh
+ghidra/project.sh          # refresh ../CC100.gpr
 ```
+
+**The Ghidra project `../CC100.gpr`** holds two programs, both with the symbols applied:
+* `cc100ver230.bin`, the application;
+* `boot.bin`, the loader. The loader's RAM-resident flash routines are mapped at their run
+  address, 0xFFB050.
+
+Opening the project needs the H8S module installed.
 
 ## Caveats
 
 * Nothing here has been checked on hardware.
-* The boot loader has not been read yet. Everything about it is inferred from the updater
-  and the application.
 * Statements marked TODO in the notes or sources are inferences.
 * The default user unit (0.05 mm) is a factory setting in EEPROM, inferred from consistent use.
   The firmware itself supports 0.1 / 0.05 / 0.025 / 0.01 mm.

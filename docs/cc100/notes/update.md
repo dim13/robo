@@ -2,8 +2,8 @@
 
 Graphtec updates the CC100 over USB with a Windows program. The update goes through a boot
 loader in the first 16 KB of flash. The update file does not contain that loader and the update
-never overwrites it. This note covers what the updater, its DLL, the update guide and the
-application show about that loader.
+never overwrites it. This note covers the updater, its DLL, the update guide, and the loader
+itself, which was read off a plotter with `cmd/memdump`.
 
 ## Sources
 
@@ -84,71 +84,161 @@ It opens pipe 00 for writing and pipe 01 for reading, then runs this exchange:
 * The file name `main.mot` is fixed.
 * The program's internal name is `CC1VERUP`, the same as the step-2 command.
 
-## Plotter side
+## Boot loader
 
-### Entry from the application
+The loader was read from a CC100 with `cmd/memdump`.
+* Size and version: 16 384 bytes, SHA-256 `b85067d5…b8b540e0`, version string `V1.00    `.
+* Files in `../boot/`:
+  * the dump, `boot.bin`;
+  * its symbols and raw decompilation (`ghidra/build_boot.sh`);
+  * hand-cleaned C, `src/loader.c`.
+* The Ghidra project `../../CC100.gpr` contains it as `boot.bin`. The flash routines that run
+  from RAM are mapped at their run address, 0xFFB050.
 
-In the USB receive path (0x115C2), `ESC 01` runs:
+**Most of the loader is shared with the application.** About half of the code is
+instruction-for-instruction the same as the application's, only at other addresses: the USB
+driver (`usb_isr`, endpoint 0, standard/class/vendor requests, bus reset), the SCI0 driver,
+`hw_init_bus_ports`, the reply buffer, `_INITSCT` and the division routines. `loader.c` lists
+the pairs. The loader-specific parts are:
+* reset;
+* the wrappers;
+* the update protocol;
+* the S-record receiver;
+* the flash routines;
+* a few unused hex-dump helpers for SCI0.
+
+### Layout
+
+| Range | Content |
+|-------|---------|
+| 0x0000–0x01FF | Vector table: the loader's own. |
+| 0x0400–0x04F7 | `reset` |
+| 0x04F8–0x057B | vector 9 (`trapa #1`): update entry from the application |
+| 0x058C–0x090D | interrupt wrappers and empty `rte` stubs |
+| 0x1000–~0x33C0 | S-record receiver, update protocol, USB driver, key and LED handling, `_INITSCT` (0x3336) |
+| ~0x33C0–0x35DF | constants: IEEE 1284 ID (0x33CF, the same as the application's), version reply `V1.00    ` (0x3422), section tables |
+| 0x35E0–0x3C35 | flash erase, program and delay routines. They are copied to RAM 0xFFB050 before use, because the flash cannot be read while it is being programmed. |
+
+The code style matches the application: the same Renesas compiler, with no optimization.
+
+### Reset (0x400)
+
+1. Sets SP to 0xFFEFB0, masks interrupts, and writes SCKCR (0xFFFDE6) = 0 and LPWRCR
+   (0xFFFDEC) = 3.
+2. **The key is pressed** (port 0xFFFFBE bit 0 = 0): `key_held_long` (0x2540) polls the key
+   5000 times with a software delay between polls. The PDF calls this "more than 5 seconds".
+   * Held throughout: it waits for the release and enters **update mode**.
+   * Let go earlier: it continues with step 3.
+3. **Application check:** if any of the first three table entries (0x4000, 0x4004, 0x4008)
+   reads 0xFFFFFFFF, the application is missing, so the loader enters **update mode**. There
+   is no other check: no checksum and no version.
+4. Otherwise it calls `@0x4000` (the application's `main`) with SP = 0xFFEFB0 (minus the
+   pushed ER6) and interrupts masked. If `main` returns, the loader falls through into update
+   mode.
+
+**Update mode** sets the mode flag 0xFFFFC0 = 1, initialises its own USB stack and runs the
+protocol below with "wait for `ESC 01`" first.
+
+### Interrupt wrappers
+
+Vectors 18 (IRQ2, key), 40 and 44 (TPU X/Y), 64 (TMR tick), 80–83 (SCI0) and 104 (USB) have
+wrappers of this form:
 
 ```
-0001160e  bset #5,@0xC00084    ; re-arm bulk OUT (ack the packet)
-00011616  trapa #1             ; vector 9
+push.l er6; mov.l sp,er6; stm.l (er0-er1),@-sp
+mov.b @0xFFFFC0,r0l        ; update mode?
+beq app
+jsr <loader handler>       ; USB and SCI: the loader's own; X, Y, key and tick: hang
+ba out
+app: mov.l @(0x4000+4n),er0; jsr @er0
+out: ldm.l @sp+,(er0-er1); pop.l er6; rte
 ```
 
-* In `main.mot`, vector 9 points to an `rte` stub (0x522). With that table, `trapa #1` would
-  return at once and the updater's step 1 would never get a reply.
-* The updater works, so **the vector table in the plotter's flash is not the one in
-  `main.mot`**.
-* `trapa #1` enters a boot loader that is resident at 0x0000–0x3FFF. It runs inside the USB
-  interrupt handler, with the USB controller already configured and enumerated. The loader
-  keeps using it:
-  1. it answers with its version;
-  2. it erases the application;
-  3. it receives and decodes the S-records, programs them, and checks their checksums.
-* It never returns to the application. The PDF says the plotter must be power-cycled.
+* In application mode, every handler is called through the table at 0x4000 (entries 1–9).
+* **Only ER0, ER1 and ER6 are saved.** An application handler must preserve ER2–ER5 itself,
+  like a Renesas C function.
+* All other vectors are bare `rte` stubs in the loader as well.
 
-### Flash layout on the device
+### Vector 9: update entry from the application
 
-| Range | On the device | In `main.mot` |
-|-------|---------------|---------------|
-| 0x00000–0x003FF | the loader's vector table | the application's vectors |
-| 0x00400–0x03FFF | the loader: reset, USB driver, flash programming | the reset code and wrappers at 0x400–0x719 |
-| 0x04000–0x0402B | application entry table | the same |
-| 0x04100–0x3FFFF | application | the same |
+The application's `ESC 01` handler re-arms bulk OUT and executes `trapa #1`. The loader's
+vector 9 (0x4F8) then:
 
-Consequences:
+1. stops modules: MSTPCRA |= 0x3F and MSTPCRB bit 7 is set;
+2. disables IRQs (IER 0xFFFE14 = 0);
+3. sets the mode flag;
+4. re-runs its C section init (`_INITSCT`) and takes over the configured USB controller
+   without re-enumerating it. The reset path instead does a full USB init (0x2996);
+5. enables interrupts and runs the protocol, skipping the wait for `ESC 01` because the host
+   has just sent it.
 
-* **The entry table at 0x4000 is the application's real interface** (see `boot.md` section 2).
-  * The loader's reset path calls entry 0 (`main`).
-  * The loader's interrupt vectors call entries 1–9 (timers X/Y, USB, the key, the tick, and
-    the four SCI0 interrupts).
-  * Entry 10 (`boot_wait_key`, the factory demo/test start) is presumably chosen by the loader
-    from the key state at reset.
-  * This explains why the table exists although nothing in the application reads it.
-* **The records below 0x4000 in `main.mot` are presumably not programmed.** They are left over
-  from linking the application stand-alone; the loader cannot erase the blocks it runs from.
-  In the presumed 2215 block layout (`boot.md` section 1), the loader fills EB0–EB3 and the
-  application starts at EB4.
-* **Recovery mode** is the loader's reset path: it sees the standby key held and stays in the
-  loader instead of calling `main`. The blinking LED is the loader's.
-* **A broken application is recoverable** with the recovery procedure, as long as the loader is
-  intact. The update never erases the loader's blocks.
-* **The calling convention is presumably the Renesas compiler's**: arguments in ER0/ER1, result
-  in ER0, and ER2–ER6 preserved by the callee (see `h8s.cspec`). The application's own wrappers
-  save only ER0, ER1 and ER6 around a handler; the loader's wrappers presumably do the same.
-  An application from another compiler has to keep this contract at every table entry. For
-  example, GCC's H8 code also clobbers ER2/ER3.
+It never returns.
 
-### Open questions (need the loader code)
+### Update protocol (0x22CA)
 
-* Exactly which address range the loader accepts. Does it skip records below 0x4000, or reject
-  them?
-* What its interrupt wrappers save before calling entries 1–9.
-* How it chooses between `main`, `boot_wait_key` and recovery at reset. The application
-  handles its own power-on key gestures, such as the demo after a 12 s hold. So the loader
-  probably only decides between recovery and the application.
-* What the 9-byte version string contains, and what the step-3 status codes 0 and 1 mean.
-* Whether the loader checks anything else: a model ID, the `S0` header, or an image checksum.
+1. Copies the flash routines to RAM and resets the 256-byte receive ring (0xFFC01B).
+   * Bulk OUT data is read by the loader's USB handler only. The SCI0 handlers in update mode
+     only track an escape sequence, **so there is no serial update path**.
+   * Flow control: bulk OUT interrupts are disabled while the ring holds more than 0xC0 bytes.
+2. **Update mode only:** waits for `ESC 01`.
+   * While it waits, the standby LED blinks (port 0xFFFF09 bit 3, toggled every 30 000 polls).
+   * **Pressing the key in this state** turns USB off, clears the mode flag and calls entry 10
+     (`boot_wait_key`), the factory demo and test start.
+3. Replies with the 9 bytes `V1.00    `.
+4. Reads `CC1VERUP` byte by byte. **Any wrong byte:** the loader drains its input and hangs
+   without replying; the updater shows "Error: ReadFile()". A power cycle restarts in
+   application mode if an application is present, otherwise in update mode.
+5. Erases blocks EB4–EB11 (0x4000–0x3FFFF):
+   * with the standard H8S/2215 sequence: FLMCR1 0xFFFFA8 SWE/ESU/E/EV, EBR1/EBR2
+     0xFFFFAA/AB, and the watchdog as a time-out guard;
+   * erase-verifying each block and retrying up to 100 times. Each erase pulse is
+     `spin_delay(50)`. `spin_delay(n)` is n × `spin_nop(1000)`, and `spin_nop(n)` is n loops of
+     ten `inc`/`dec`, so roughly n µs.
+   * Port 0xFFFF09 bit 2 is pulsed and 0xFFFDB4 bit 3 is held while flash is being written.
+     Their purpose is unknown.
+
+   Blocks EB0–EB3 (the loader) are never erased. Reply: 0 = success, 1 = erase failed (then
+   hang).
+6. Receives S-records (0x103C):
+   * Bytes below 0x0E are skipped, so CR/LF do not matter.
+   * `S0`–`S3` are parsed and their data is checksummed. `S0` data is ignored, so there is no
+     header or model check.
+   * A checksum mismatch returns −3, reply **3**.
+   * Data goes into a 128-byte page buffer (0xFFC1F6, pre-filled with 0xFF). When an address
+     reaches the next page, the full page is programmed, but **only if the page address is
+     ≥ 0x4000**: everything below is dropped silently.
+   * Programming uses the standard program/program-verify algorithm:
+     * pulses of 30 for the first 6 tries, then 200;
+     * an additional-programming pulse of 10 during the first 6 tries;
+     * at most 1000 tries per page.
+   * A programming failure returns −2, reply **2**.
+   * The `S0` data is read and checksummed but not stored.
+   * Hex digits must be upper case: `hex_digit` maps anything that is not `0`–`9` as `c − 55`.
+   * After an error the loader drains the rest of the file before replying.
+   * Any other record type (`S7`/`S8`/`S9`) programs the last page and ends with reply **0**.
+7. **After success** the standby LED blinks at 500 ms for ever (the PDF's step 12). After an
+   error the loader hangs.
+
+### Constraints on an application image
+
+* **Records must be in ascending address order.** The page buffer only moves forward: a record
+  for an earlier page writes outside the buffer. A later visit to an already programmed page
+  would program it twice.
+* **Gaps are fine,** with one quirk. Unwritten bytes in a page stay 0xFF. But the new page
+  base is computed from `addr + 1`. When a jump over a gap lands on the **last byte of a page**
+  (`addr % 128 == 127`), the base becomes the next page and that byte is written before the
+  buffer, so it is lost. Contiguous data never triggers this. A section should not start at an
+  address ending in 0x7F or 0xFF after a gap.
+* **Upper-case hex only.**
+* **Only 0x4000–0x3FFFF counts.** Vectors and reset code in the image are ignored.
+* **The entry table at 0x4000:**
+  * entries 0–2 must not be 0xFFFFFFFF;
+  * `main` (entry 0) is called once. If it returns, the loader enters update mode.
+* **Handlers (entries 1–9) are called with `jsr`** from the wrappers above. They return with
+  `rts` and must preserve ER2–ER5.
+* **Entry 10** is called from update mode with USB off and interrupts enabled.
+* **To be updatable without the key procedure**, the application must execute `trapa #1` on
+  `ESC 01`.
 
 ## Reading the loader
 
