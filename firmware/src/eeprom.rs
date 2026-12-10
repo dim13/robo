@@ -1,7 +1,8 @@
 //! 93Cxx serial EEPROM driver and settings (subsys_F.c).
 //!
-//! The settings live in a Microwire EEPROM organised as 256 x 16-bit words (93C66 in x16 mode,
-//! 8-bit word address field). It is bit-banged on port 0xFFFF00 (bit 5 SK, bit 6 CS, bit 7 DI)
+//! The settings live in a Microwire EEPROM, a ROHM BR93LC56 (128 x 16-bit words; 8-bit word
+//! address field with bit 7 ignored, the same commands as a 93C66).
+//! Only words 0x00..0x1E are used. It is bit-banged on port 0xFFFF00 (bit 5 SK, bit 6 CS, bit 7 DI)
 //! with DO read on port 0xFFFFB0 bit 4. All lines are active high (non-inverted); DO high also
 //! means "ready" after a write or erase. The firmware addresses EEPROM bytes as
 //! 0x300000 + offset; words are big-endian (even byte offset = high byte).

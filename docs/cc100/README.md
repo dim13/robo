@@ -3,12 +3,26 @@
 Decompilation of `../cc100ver230.bin`, the firmware of the Graphtec CC100 (Craft ROBO) cutting
 plotter.
 
-The CPU is a Renesas H8S running in advanced mode (24-bit addresses), with 256 KB flash at
-0x000000 and on-chip RAM at 0xFFB000..0xFFEFBF. External devices sit at fixed addresses:
+The CPU is a Renesas **HD64F2215UTE16V**, board position U1:
+* H8S/2215, flash version, **USB boot version** ("U");
+* 120-pin TQFP, 16 MHz, date code 0503;
+* runs in advanced mode (24-bit addresses);
+* 256 KB flash at 0x000000 and 16 KB RAM at 0xFFB000..0xFFEFBF.
+
+Other parts and addresses:
 
 * USB controller: 0xC00000
 * stepper and LED latches: 0x600000..0x600010
-* serial EEPROM: 0x300000+n (a bit-banged 93Cxx part)
+* serial EEPROM: 0x300000+n, a bit-banged Microwire **ROHM BR93LC56** (U13; 2 Kbit, 128 ×
+  16-bit words). The firmware uses words 0x00..0x1E.
+* **SW1, a 6-position DIP switch** next to the MCU. All positions are off on a production
+  board.
+  * The firmware reads only port 0xFFFFB2 bits 2..5 (mask 0x3C), the factory-test selector
+    (`notes/subsys_F.md`, `factory_test_select`). Bits 0/1 of that port are SCI0 TxD/RxD.
+  * So four positions are presumably the selector. The other two go somewhere the software
+    never reads; the MCU mode pins are a candidate (`notes/update.md`).
+  * Not traced yet.
+  * **Leave the selector off**: setting 1 erases the EEPROM, including the calibration.
 
 | Path | Content |
 |------|---------|

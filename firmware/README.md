@@ -25,7 +25,7 @@ With `std` it also contains a simulator of the board, which runs GP-GL jobs on a
 | `src/regmark.rs` | registration-mark sensor, search, `TB` commands, transform | `regmark.c` |
 | `src/device.rs` | `F*` commands, `TT`, test cut, demo | `device.c` |
 | `src/font.rs`, `src/dump.rs` | stroke font, data-dump mode | `subsys_E.c` |
-| `src/eeprom.rs` | 93C66 driver, settings | `subsys_F.c` |
+| `src/eeprom.rs` | EEPROM driver (BR93LC56), settings | `subsys_F.c` |
 | `src/power.rs` | `main`, startup, tick, delays, thermal model, power key | `boot.c`, `subsys_F.c` |
 | `src/service.rs` | lowercase service commands, factory tests, burn-in | `device.c`, `subsys_F.c` |
 | `src/math.rs` | integer and fixed-point helpers, work-buffer layout | |
@@ -68,7 +68,8 @@ CC100_TRACE=1 cargo run --bin cc100-sim -- job.plt            # pen, timer and p
 * Phase latches, decoded into positions (0.05 mm per half-step).
 * Solenoid D/A (any non-zero value means pen down).
 * The 1 ms tick.
-* A 93C66 EEPROM, factory-formatted by the firmware's own routines.
+* The Microwire EEPROM, factory-formatted by the firmware's own routines. The board's
+  BR93LC56 is modelled as a 93C66, which is a superset of it.
 * The power key and the Y home switch.
 * A white-paper registration sensor.
 * USB bulk OUT/IN and SCI0.

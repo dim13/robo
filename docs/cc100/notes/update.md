@@ -20,6 +20,10 @@ The update package 2.30 (`fw_update/`, not tracked: Graphtec's own files):
 * The two zips (`CC10V230.ZIP`, `CC100v230.zip`) hold the same three program files. Only the
   second has the PDF.
 
+The package stays out of the repository: `fw_update/` is listed in `.gitignore`. Everything
+needed to update a plotter without it is described under "Updating without the Windows
+updater" below.
+
 The two Windows binaries are 32-bit x86 PE files built with MSVC/MFC 4.2. They were decompiled
 with Ghidra's stock x86 analysis and the `Dump.java` script from `ghidra/scripts`:
 
@@ -83,6 +87,82 @@ It opens pipe 00 for writing and pipe 01 for reading, then runs this exchange:
   OUT while it programs.
 * The file name `main.mot` is fixed.
 * The program's internal name is `CC1VERUP`, the same as the step-2 command.
+
+### Where things are in the binaries
+
+For re-analysis. The addresses are the binaries' default image bases.
+
+| Binary | Address | What |
+|--------|---------|------|
+| `VerupEnglish.exe` | 0x401830 | "Version Upgrade" button handler: the whole exchange above |
+| | 0x401F00, 0x401F60 | number-to-string helpers for the progress display |
+| | 0x404234 | `"Boot Version:"` |
+| | 0x404244 | `"CC1VERUP"` |
+| | 0x404214 | `"main.mot"` |
+| `GITKUSBP.dll` | 0x10001140 | `GITK_OpenUsb`, export ordinal 1 |
+| | 0x1000F378, 0x1000F388 | device interface class GUIDs (NT, 9x) |
+| | 0x100130A0 | pipe suffix format `"\.%02d"` |
+| | 0x100130A8–0x100130D8 | accepted manufacturers and the `"MANUFACTURER:"` key |
+
+`VerupEnglish.exe` calls `GITK_OpenUsb(0)` for the OUT handle and `GITK_OpenUsb(0, 1, 0)` for
+the IN handle. All transfers are plain `WriteFile`/`ReadFile`, with no overlapped I/O and no
+time-outs of its own.
+
+### Updating without the Windows updater
+
+The protocol needs nothing Windows-specific. Any USB host library can drive it; `usb.Open` in
+this repository already opens the right endpoints.
+
+**The loader looks like the application on USB.** Both images carry the same descriptors:
+* device 0B4D:110A, bcdDevice 1.00, 64-byte endpoint 0;
+* one configuration, self-powered, 32 mA;
+* interface class 07 (printer), subclass 01, protocol 02 (bidirectional);
+* bulk OUT endpoint 0x01 and bulk IN endpoint 0x82, 64 bytes each.
+
+The only difference is the string descriptors: the loader has none (iProduct 0, while the
+application's is 1). A host can use that to tell which mode the plotter is in.
+
+**Sequence:**
+
+1. Open the device and claim interface 0.
+2. Write `1B 01` as one 2-byte transfer.
+   * The running application acts on `ESC 01` only when both bytes arrive in the same packet.
+   * In update mode (key recovery), the loader waits for exactly these two bytes.
+3. Read the reply: 9 bytes, `V1.00    `.
+   * In application mode the plotter first has to switch to the loader. A time-out of a few
+     seconds is enough.
+4. Write `CC1VERUP` (8 bytes, no terminator).
+   * **From here on, the application is gone.** Any byte that differs makes the loader hang
+     silently; only a power cycle helps.
+5. Read 1 byte, the erase result.
+   * 0 means continue; 1 means the erase failed.
+   * The erase covers 8 blocks with verify and retries. Its duration was not measured, so
+     allow a generous time-out.
+6. Write the S-record file, in chunks of any size.
+   * The loader blocks bulk OUT while it programs, so writes simply stall.
+   * Use long time-outs or retry on time-out. Do not abort: a partial image leaves the plotter
+     in update mode.
+7. Read 1 byte, the result: 0 = done, 2 = flash write error, 3 = checksum error.
+   * The loader only answers after it has seen the terminating record (`S7`/`S8`/`S9`).
+   * After an error, it first drains the rest of the input.
+8. Ask the user to power-cycle the plotter. On success the standby LED blinks.
+
+**Check the file before step 4**, because the loader does not:
+* it has a terminating record;
+* the hex is upper case;
+* every record checksum is right;
+* data records are in ascending address order;
+* no data at or above 0x4000 starts right after a gap on an address ending in 0x7F or 0xFF;
+* the entry table at 0x4000–0x4008 is not all 0xFF.
+
+Data below 0x4000 is ignored, so it does no harm.
+
+**Recovery** works with the same sequence:
+1. Power on with the standby key held for more than 5 s.
+2. Release it. The LED blinks.
+3. Start at step 1.
+
+Pressing the key while the loader waits for `ESC 01` starts the factory demo/test instead.
 
 ## Boot loader
 
@@ -218,6 +298,22 @@ It never returns.
    * Any other record type (`S7`/`S8`/`S9`) programs the last page and ends with reply **0**.
 7. **After success** the standby LED blinks at 500 ms for ever (the PDF's step 12). After an
    error the loader hangs.
+
+### Chip-level fallback: USB boot mode
+
+The MCU is the **USB boot version** of the H8S/2215, HD64F2215**U**. Its mask-ROM boot mode,
+selected by the mode pins at reset, receives a programming routine over USB instead of SCI.
+This works without the Graphtec loader:
+* a plotter whose loader at 0x0000–0x3FFF is damaged can still be reflashed;
+* the loader itself can be replaced.
+
+Requirements:
+* access to the MD pins. SW1 has two positions that the software never reads; they are the
+  obvious candidates. Otherwise it needs a board modification;
+* a host that speaks the boot-mode protocol, for example Renesas FDT or a re-implementation
+  following the hardware manual.
+
+Not tried. Restore `boot.bin` together with the application to get back to the factory state.
 
 ### Constraints on an application image
 

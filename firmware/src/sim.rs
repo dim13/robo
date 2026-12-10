@@ -1,7 +1,7 @@
 //! Host simulation of the CC100 board, for running the firmware on a PC.
 //!
 //! [`Board`] models the hardware behind [`Hal`]: TPU stepper timers, phase latches, solenoid
-//! D/A, 1 ms tick, USB function controller and SCI0 (RS-232), 93C66 EEPROM, registration sensor
+//! D/A, 1 ms tick, USB function controller and SCI0 (RS-232), 93C56/66 EEPROM, registration sensor
 //! (always white paper), Y home switch and power key. [`run`] boots the firmware, presses the
 //! power key, sends a GP-GL job and records the pen-down paths until the plotter has been idle
 //! for 5 s.
@@ -60,7 +60,8 @@ const PORT_KEY: u32 = 0xffffbe;
 const PORT_HOME: u32 = 0xffffb6;
 /// Y motor position (0.05 mm counts) at which the home switch closes.
 const HOME_Y: i64 = -100;
-// 93C66 EEPROM: SK/CS/DI on 0xFFFF00 bits 5/6/7, DO on 0xFFFFB0 bit 4
+// Microwire EEPROM (the board has a BR93LC56; modelled as a 93C66, a superset):
+// SK/CS/DI on 0xFFFF00 bits 5/6/7, DO on 0xFFFFB0 bit 4
 const PORT_UWIRE: u32 = 0xffff00;
 const PORT_UWIRE_DO: u32 = 0xffffb0;
 const UW_SK: u8 = 0x20;
@@ -97,7 +98,7 @@ struct Axis {
     pos: i64,
 }
 
-/// 93C66 serial EEPROM, 256 x 16 bit.
+/// 93C66 serial EEPROM, 256 x 16 bit (a superset of the board's 128-word BR93LC56).
 struct Eeprom {
     mem: [u16; 256],
     cs: bool,

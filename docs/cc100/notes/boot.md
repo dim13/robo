@@ -28,11 +28,11 @@ It covers exactly the non-0xFF ranges of the `.bin` and is byte-identical to it:
 * 0x4000–0x402B;
 * 0x4100–0x298DF.
 
-So the update file **includes the vector table and the 0x0000–0x3FFF area**. An update
-programs the whole flash, block 0 included.
+So the update file **includes the vector table and the 0x0000–0x3FFF area**. The boot loader
+drops those records, though: an update only programs 0x4000 and up (`update.md`).
 
-On H8S/2215-class parts, 256 KB flash is usually split into these erase blocks (from the
-datasheet family, not verified against the exact part):
+The MCU is an HD64F2215UTE16V. Its 256 KB flash is split into these erase blocks; the boot
+loader's `flash_block_addr` uses the same table:
 
 * EB0–EB7: 8 × 4 KB, 0x00000–0x07FFF;
 * EB8: 32 KB, 0x08000–0x0FFFF;

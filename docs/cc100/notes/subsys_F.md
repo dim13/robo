@@ -18,7 +18,7 @@ gives exactly 1 kHz), but the crystal itself was not seen.
 | 0x139ce | `warm_restart` | Re-runs the software part of init (SCI, receive buffer, motion, settings, solenoid, pen) and enters `enter_gpgl`. |
 | 0x137c4 | `enter_gpgl` | Clears `service_mode` and `rx_starved`, homes the carriage, reloads the cutter offset, and jumps into `gpgl_loop` (never returns). |
 | 0x137ec | `boot_wait_key` | Alternative boot path with no static callers (TODO: probably reached through a function pointer or left over). It waits until the key has been pressed for 100 ticks, then samples it for another 1000 ticks; if it is still pressed it runs `demo_run`, otherwise the endless motion test `test_motion_loop`. |
-| 0x13736 | `factory_test_select` | Reads a 4-bit selector from port 0xFFFFB2 bits 2..5 (jumpers or DIP switches on the board): 1 = `eeprom_format(0)` then blink forever, 3 = key mirrors LED, 4 = `test_motion_xy`, 5 = `test_circle` (draws a 0..108° arc each key press using sin/cos), 6 = `test_jog`, 7 = `test_sincos_bench`, 8 = sensor calibration 0x21a26, 9 = key mirrors port 0xFFFF06 bit 4. 2 and other values do nothing. |
+| 0x13736 | `factory_test_select` | Reads a 4-bit selector from port 0xFFFFB2 bits 2..5 (mask 0x3C; `main` runs this only if any of them is set). These are presumably four of the six positions of SW1 next to the MCU (not yet traced; all off on a production board): 1 = `eeprom_format(0)` then blink forever, 3 = key mirrors LED, 4 = `test_motion_xy`, 5 = `test_circle` (draws a 0..108° arc each key press using sin/cos), 6 = `test_jog`, 7 = `test_sincos_bench`, 8 = sensor calibration 0x21a26, 9 = key mirrors port 0xFFFF06 bit 4. 2 and other values do nothing. |
 
 ## 2. Power management and thermal protection
 
@@ -79,7 +79,8 @@ access functions (`eeprom_read_word` etc., named in the first wave) live in 0x12
 * Opcodes used: 0x98 << 24 with 11 bits = **EWEN** (`eeprom_ewen` 0x1246a), 0x80 << 24 with 11 bits =
   **EWDS** (`eeprom_ewds` 0x12492), 0x88 << 24 = **ERAL** (`eeprom_erase_all` 0x124ba, which waits for
   DO to go ready). The 11-bit command length (start bit + 2 opcode bits + 8 address bits) fits a
-  93C56/93C66 in x8 or a 93C46 in x8 organisation (TODO: exact part).
+  93C56/93C66 in x16 organisation. The board has a **ROHM BR93LC56** (U13): 128 × 16 bits;
+  address bit 7 is ignored. The firmware only uses words 0x00..0x1E.
 * Helpers: `eeprom_read_long`/`eeprom_write_long` (two words, low word first),
   `eeprom_set_bit`/`clear_bit`/`toggle_bit` (bit read-modify-write).
 * Format check (`eeprom_check_format`, 0x12332): word 0x02 is a format marker. If it reads < 1 it
