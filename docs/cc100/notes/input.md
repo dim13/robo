@@ -40,7 +40,7 @@ All bytes go into one receive ring buffer:
 | bytes         | action |
 |---------------|--------|
 | `ESC 00 n`    | Calls `idle_timer_reset2`, then `jog_keys` (`0xffc424`) = n. These are "remote arrow keys". The bits are active-low: bit0=0 → +X, bit1=0 → −X, bit2=0 → +Y, bit3=0 → −Y. While the plotter waits for data and `jog_keys != 0`, it jogs the head (`0x1edd6` via `0x1ed42`). n=0 stops jogging (it is checked as "nonzero"). |
-| `ESC 01`      | Acks the FIFO, then `trapa #1`. The vector 9 handler is empty (`rte`). Execution then falls through and stores **0x01** into the data stream. This is effectively a debugger hook. |
+| `ESC 01`      | Acks the FIFO, then `trapa #1`. This enters the boot loader's update protocol (see `update.md`); on the device, vector 9 belongs to the loader. With the `.mot` vector table, vector 9 is an empty `rte`: execution would fall through and store **0x01** into the data stream. |
 | `ESC 02`      | Immediate reply `"1"` if USB is not suspended (`0xffb397 == 0`), otherwise `"0"`, followed by the terminator(s). |
 | `ESC 03`      | `cancel_request` (`0xffc226`) = 1. Plotting loops (0x1575a, 0x15fb2, 0x20d6a, 0x2114c, 0x2135c, 0x21620, 0x21b96) poll this flag and abort the job. |
 | `ESC 04`      | Consumed, no effect. Hosts send it as "initialize". |

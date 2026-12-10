@@ -44,8 +44,9 @@ Under that layout:
 * EB1–EB3 (0x1000–0x3FFF) are empty;
 * the application starts at the EB4 boundary with its entry table.
 
-0x0000–0x3FFF is therefore a reserved 16 KB **boot area**. In this release it contains only the
-vectors and the wrappers; no loader is present.
+0x0000–0x3FFF is therefore a reserved 16 KB **boot area**. In the `.mot` it contains only the
+vectors and the wrappers. On the device it holds Graphtec's update loader, which the update
+never overwrites; see section 5 and [`update.md`](update.md).
 
 ## 2. Application entry table at 0x4000
 
@@ -153,29 +154,30 @@ programming fixture) calls it right after flashing to exercise the mechanics wit
     0xFFFFC8–CB on related parts.
   * No code is copied to RAM and executed: no `jsr @ern` into RAM, and the only RAM copy is the
     `_INITSCT` data image.
-* **The USB interface has no update hook.**
+* **The application has exactly one update hook: `ESC 0x01` (USB).**
+  * It executes `trapa #1`.
+  * Vector 9 in this image is an `rte` stub (0x522).
+  * On the device, though, the vectors belong to a boot loader at 0x0000–0x3FFF that the
+    update does not overwrite. `trapa #1` enters that loader, which then runs the update
+    protocol.
+  * See [`update.md`](update.md).
+* **Other USB requests are not update hooks.**
   * The only vendor request is request 0, which sets `jog_keys` (`usb_vendor_request` 0xFDF6).
   * The class requests are GET_DEVICE_ID, GET_PORT_STATUS and SOFT_RESET.
   * SET_DESCRIPTOR data is buffered and ignored.
 * **The GP-GL interface has no update hook.** `FP` is only the service unlock (`FPGRFCC1`).
-* **`ESC 0x01` (USB)** executes `trapa #1`. Vector 9 points to an `rte` stub (0x522), so it does
-  nothing unless an emulator or debugger owns the vector. It is a debug breakpoint, not an
-  update entry.
-* **Mode pins:** MDCR (0xFFFDE7) is never read. The firmware does not care which MCU mode it
-  booted in.
+* **Mode pins:** MDCR (0xFFFDE7) is never read.
 
-Conclusion: a firmware update rewrites the whole flash from outside the application, starting
-at address 0. The most likely mechanism is the H8S on-chip **boot mode**:
-
-1. The mode pins select boot mode at reset.
-2. The mask-ROM boot program receives a writer program over SCI.
-3. The writer erases the flash and programs the `.mot` image.
-
-Graphtec's updater would drive this, either through the RS-232 port (SCI0, the same pins the
-boot program uses) or through a service jig. The `.mot` entry point 0x400 equals the reset
-vector. The application entry table and the empty boot area show that a field-update loader
-was planned, but 2.30 does not contain one. Updating over USB alone is not possible with this
-image.
+Correction: an earlier version of this section concluded that updates need the H8S on-chip
+boot mode. Graphtec's updater shows otherwise.
+* **Normal update.** It runs over USB against the running application: `ESC 01`, then
+  `CC1VERUP`, then the `.mot` text.
+* **Recovery.** Holding the standby key for more than 5 s while connecting power starts the
+  loader instead of the application.
+* **The real flash layout.**
+  * The 0x0000–0x3FFF records of the `.mot` are not programmed.
+  * The application starts at 0x4000.
+  * The loader calls the application through the table described in section 2.
 
 ## 6. Orphan code
 

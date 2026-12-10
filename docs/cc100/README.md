@@ -19,6 +19,7 @@ The CPU is a Renesas H8S running in advanced mode (24-bit addresses), with 256 K
 | `functions.txt` | Function list: address, size, callers, callees, name. |
 | `src/*.c`, `src/cc100.h` | Hand-cleaned, readable C. Each function carries its original address. |
 | `notes/*.md` | Analysis notes per subsystem. `notes/dispatch.txt` is the command dispatch table. |
+| `notes/update.md` | The USB update path: Graphtec's updater protocol and the resident boot loader. |
 | `ghidra/H8S` | Ghidra processor module for H8S (see below). |
 | `ghidra/scripts` | Headless scripts: `Setup` (memory map, vectors), `Names` (apply symbols), `Dump` (decompile all), `Funcs`, `Stats`, `Dis`. |
 | `ghidra/build.sh` | Regenerates `decompiled.c` and `functions.txt`. |
@@ -38,6 +39,23 @@ Readable sources by area:
 | `src/boot.c` | Reset, `main`, startup sequence, factory start `boot_wait_key`, the 0x4000 entry table, orphan routines. |
 | `src/motion.c` | Motion planner, acceleration profiles, stepper interrupts, solenoid force and kick, jog. |
 | `src/regmark.c` | Registration marks end to end: sensor driver, edge search, `TB` commands, calibration, geometry. |
+
+## Firmware update and boot loader
+
+Graphtec's Windows updater writes `cc100ver230.mot` over USB. The file has the S0 header
+`main    mot`; the updater ships it as `main.mot`.
+
+* **Handover.** The updater sends `ESC 01`. The application executes `trapa #1`, which enters a
+  boot loader in flash at 0x0000–0x3FFF.
+* **The loader is not in the image.** The `.mot` does not contain it and the update never
+  overwrites it. The vectors and reset code at 0x0000–0x3FFF in the `.mot` are the
+  stand-alone linker output, not what runs on the device.
+* **The application's real interface** is the 11-pointer table at 0x4000.
+* **Recovery.** Holding the standby key for more than 5 s while connecting power starts the
+  loader without the application.
+
+Details, including the protocol and the open questions, are in
+[`notes/update.md`](notes/update.md). `cmd/memdump` reads the loader off a running plotter.
 
 ## Ghidra processor module
 
@@ -70,6 +88,8 @@ ghidra/build.sh            # GHIDRA=/path/to/ghidra if not Homebrew
 ## Caveats
 
 * Nothing here has been checked on hardware.
+* The boot loader has not been read yet. Everything about it is inferred from the updater
+  and the application.
 * Statements marked TODO in the notes or sources are inferences.
 * The default user unit (0.05 mm) is a factory setting in EEPROM, inferred from consistent use.
   The firmware itself supports 0.1 / 0.05 / 0.025 / 0.01 mm.
