@@ -123,6 +123,85 @@ The disassembly showed these points. `docs/cc100` has not been updated for them.
     draws 36°.
   * The port reproduces this. It has not been checked on a real plotter.
 
+## Building for the plotter
+
+This has not been done yet. These are the findings so far.
+
+### Compiler
+
+Rust has no H8 target, and LLVM, which rustc uses, has no H8 backend. The options are:
+
+1. **`rustc_codegen_gcc`.** rustc with GCC (libgccjit) generating the machine code. GCC still
+   has an `h8300` backend; use `-ms` for H8S advanced mode. This route needs:
+   * a cross GCC for `h8300-elf` built with `--enable-languages=c,jit --enable-host-shared`,
+     plus binutils;
+   * a custom target spec that borrows a 32-bit big-endian architecture rustc knows, with
+     `h8300-elf-gcc` as the linker;
+   * `-Zbuild-std=core` and `panic = "abort"`.
+
+   rustc_codegen_gcc documents this way of working for m68k; nobody seems to have tried it for
+   H8.
+2. **mrustc.** It translates Rust to C, which `h8300-elf-gcc` then compiles. mrustc trails
+   current Rust, so the code may need small changes.
+
+### Size
+
+Measured on a 32-bit ARM stand-in, with `opt-level = "s"`, LTO and soft-float:
+* about **108–120 KB of code and constants**, out of the 240 KB of application flash
+  (0x4000–0x3FFFF);
+* about **11 KB of RAM**, out of 16 KB: 1 KB of globals, 6 KB of work buffer and 4 KB of
+  subsystem state.
+
+H8 code from GCC is probably larger than ARM code, but should still fit.
+
+### What the image must look like
+
+These requirements come from the update path; see
+[`../docs/cc100/notes/update.md`](../docs/cc100/notes/update.md). A resident boot loader at
+0x0000–0x3FFF owns the vectors, so:
+
+* **Format.** An S-record file (`h8300-elf-objcopy -O srec`) with valid checksums and no NUL
+  bytes, named `main.mot`.
+* **Placement.** Everything from 0x4000 on. Records below 0x4000 are presumably ignored.
+* **Entry table at 0x4000.** Eleven 32-bit pointers in this order:
+  * `main`;
+  * the X timer, Y timer and USB handlers;
+  * the key (IRQ2) and tick handlers;
+  * the four SCI0 handlers (ERI, RXI, TXI, TEI);
+  * `boot_wait_key`.
+* **Entry stubs.** The loader presumably calls the handlers like Renesas C functions: ER2–ER6
+  must survive. GCC also clobbers ER2/ER3, so each handler needs a stub that saves them.
+* **Startup.** Entry 0 is called with a stack already set up. The application's own reset
+  uses 0xFFEFB0, and the loader presumably does the same. `main` then does what the original
+  does:
+  1. programs the bus and port registers;
+  2. copies the `.data` image to 0xFFC230 and clears 0xFFB048–0xFFC230;
+  3. runs `fw_main`.
+
+  RAM above the stack (0xFFEFB0–0xFFEFBF) must stay untouched: the original keeps its entry
+  return address there, and the loader may use it too.
+* **Real interrupts.**
+  * The board needs a `Hal` that does volatile accesses at the original addresses.
+  * Handlers must preempt the main loop. In the simulator they only run inside `idle()`, which
+    the stepper timing cannot afford on the real board.
+  * That means one global `Cc100` shared with the handlers, with interrupt masking where both
+    sides touch the same state, as the original does.
+* **Keep the `ESC 01` → `trapa #1` path.** The port already has it, so Graphtec's updater can
+  install 2.30 again without the recovery procedure.
+
+### Flashing
+
+1. Put the image as `main.mot` next to Graphtec's `VerupEnglish.exe` and `GITKUSBP.dll`, and
+   run the updater.
+2. If the new image does not boot or does not answer `ESC 01`, recover:
+   1. connect power while holding the standby key for more than 5 s (the LED blinks);
+   2. run the updater again with the original `main.mot`.
+
+**Before the first experiment:**
+* Read the loader with `go run ./cmd/memdump -o boot.bin` and disassemble it, to confirm the
+  skipped range, the wrapper registers and the recovery path.
+* Keep a copy of `cc100ver230.mot`.
+
 ## Limits
 
 * Nothing has been run on real hardware.
@@ -134,4 +213,5 @@ The disassembly showed these points. `docs/cc100` has not been updated for them.
   a table in these cases. The port returns 0 or clamps instead.
 * **Simulator gaps.**
   * It does not run USB control transfers: no enumeration requests.
+  * `mem_peek` (service command `f`) does not map flash, so it reads 0 there.
   * Its sensor never sees a mark, so registration-mark searches fail.

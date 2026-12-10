@@ -1319,7 +1319,8 @@ impl<H: Hal> Cc100<H> {
                         continue;
                     }
                     0x01 => {
-                        // debugger hook (trapa #1, vector 9 is an empty rte); 0x01 is stored
+                        // enter the boot loader's update protocol (trapa #1, vector 9 is the
+                        // loader's; in main.mot it is an empty rte and 0x01 is stored)
                         self.io_bset8(USB_TRIG, 5);
                     }
                     0x02 => {
