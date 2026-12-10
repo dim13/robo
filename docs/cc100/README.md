@@ -9,6 +9,8 @@ The CPU is a Renesas **HD64F2215UTE16V**, board position U1:
 * runs in advanced mode (24-bit addresses);
 * 256 KB flash at 0x000000 and 16 KB RAM at 0xFFB000..0xFFEFBF.
 
+![CC100 main board: U1 H8S/2215, U13 BR93LC56, SW1](board.jpg)
+
 Other parts and addresses:
 
 * USB controller: 0xC00000
