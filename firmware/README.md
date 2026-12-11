@@ -126,7 +126,10 @@ The disassembly showed these points. `docs/cc100` has not been updated for them.
 
 ## Building for the plotter
 
-This has not been done yet. These are the findings so far.
+Rust cannot target the H8S today, so the firmware is also translated to C in
+[`../firmware-c`](../firmware-c). That tree has a patched `h8300-elf` toolchain, a linker script
+for this image layout, and a test harness that checks the C against this port in the simulator.
+It builds a `main.mot` but has not been flashed yet. The findings below apply to it as well.
 
 ### Compiler
 
@@ -179,7 +182,7 @@ These requirements come from the update path; see
   mode.
 * **Entry stubs.** The loader's wrappers save only ER0, ER1 and ER6, then call the handler with
   `jsr`. A handler must return with `rts` and preserve ER2–ER5. GCC also clobbers ER2/ER3, so
-  each handler needs a stub that saves them.
+  each handler needs a stub that saves them; the C tree uses `saveall` wrappers.
 * **Startup.** The loader calls entry 0 with SP just below 0xFFEFB0 and interrupts masked.
   If `main` returns, the loader enters update mode. `main` then does what the original does:
   1. programs the bus and port registers;

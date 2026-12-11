@@ -769,6 +769,15 @@ impl Output {
 /// Boot the firmware on a simulated board, power it on, send `input` and return what the
 /// plotter did once it has been idle for 5 s.
 pub fn run(input: Vec<u8>, opts: Options) -> Output {
+    run_firmware(input, opts, |board| {
+        let mut cc = Box::new(Cc100::new(board));
+        cc.run()
+    })
+}
+
+/// [`run`] with another firmware on the board, such as the C translation. The EEPROM is still
+/// formatted by this port's routines.
+pub fn run_firmware(input: Vec<u8>, opts: Options, firmware: fn(Board) -> !) -> Output {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("cc100".into())
@@ -791,8 +800,7 @@ pub fn run(input: Vec<u8>, opts: Options) -> Output {
             // short press: power on; more than ~10 s also plays the ROM demo
             let hold = if opts.demo { 12_000 * MS } else { 100 * MS };
             board.press_key(200 * MS, hold);
-            let mut cc = Box::new(Cc100::new(board));
-            cc.run();
+            firmware(board)
         })
         .expect("spawn firmware thread");
     rx.recv().expect("firmware thread ended without a result")
