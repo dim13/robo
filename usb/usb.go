@@ -4,6 +4,7 @@ package usb
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io"
 
@@ -14,6 +15,7 @@ type Device struct {
 	ctx  *gousb.Context
 	dev  *gousb.Device
 	intf *gousb.Interface
+	in   *gousb.InEndpoint
 	*bufio.Reader
 	io.Writer
 	done func()
@@ -66,10 +68,16 @@ func Open() (*Device, error) {
 		ctx:    ctx,
 		dev:    dev,
 		intf:   intf,
+		in:     in,
 		done:   done,
 		Reader: bufio.NewReader(in),
 		Writer: out,
 	}, nil
+}
+
+// ReadContext reads one bulk IN transfer directly, bypassing the buffered Reader.
+func (d *Device) ReadContext(ctx context.Context, p []byte) (int, error) {
+	return d.in.ReadContext(ctx, p)
 }
 
 func (d *Device) Close() error {
